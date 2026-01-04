@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>规培医师考勤表生成器 (离线版)</title>
+    <style>
+        /* --- 基础重置与布局 (替代 Tailwind) --- */
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 20px;
+            background-color: #f3f4f6;
+            font-family: "Microsoft YaHei", "Noto Sans SC", sans-serif;
+            color: #1f2937;
+        }
+
+        /* --- 控制面板样式 --- */
+        .control-panel {
+            max-width: 1024px;
+            margin: 0 auto 30px auto;
+            background: white;
+            padding: 24px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+            border: 1px solid #e5e7eb;
+        }
+
+        .panel-title {
+            font-size: 24px;
+            font-weight: bold;
+            margin: 0 0 20px 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .form-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 20px;
+        }
+        @media (min-width: 768px) {
+            .form-grid { grid-template-columns: 1fr 1fr 2fr; } /* 调整为3列布局以容纳科室 */
+        }
+
+        .form-group label {
+            display: block;
+            font-size: 14px;
+            font-weight: 500;
+            margin-bottom: 6px;
+            color: #374151;
+        }
+        .form-group span { color: #9ca3af; font-size: 12px; }
+
+        .input-field {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #d1d5db;
+            border-radius: 6px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.2s;
+        }
+        .input-field:focus {
+            border-color: #2563eb;
+            box-shadow: 0 0 0 3px rgba(37,99,235,0.1);
+        }
+
+        .btn-group {
+            margin-top: 24px;
+            display: flex;
+            gap: 15px;
+        }
+
+        .btn {
+            padding: 10px 24px;
+            border-radius: 6px;
+            font-size: 15px;
+            font-weight: 500;
+            cursor: pointer;
+            border: none;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: background-color 0.2s;
+        }
+        
+        .btn-primary { background-color: #2563eb; color: white; }
+        .btn-primary:hover { background-color: #1d4ed8; }
+        
+        .btn-secondary { background-color: #1f2937; color: white; }
+        .btn-secondary:hover { background-color: #111827; }
+
+        .tip { font-size: 12px; color: #6b7280; margin-top: 10px; }
+
+        /* --- 考勤表预览容器 (模拟A4纸) --- */
+        #sheet-container {
+            max-width: 297mm; /* A4横向宽度 */
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1);
+            min-height: 210mm;
+        }
+
+        /* --- 考勤表核心样式 (保持不变) --- */
+        .header-area { text-align: center; margin-bottom: 10px; }
+        .main-title {
+            font-size: 22px; font-weight: bold; letter-spacing: 2px;
+            border-bottom: 2px solid black; display: inline-block;
+            padding-bottom: 2px; margin-bottom: 5px;
+        }
+        .sub-info {
+            display: flex; justify-content: space-between; align-items: flex-end;
+            font-size: 14px; font-weight: 500; padding: 0 5px; margin-top: 8px;
+        }
+        .date-display { font-size: 16px; font-weight: bold; }
+
+        .section-title {
+            font-size: 12px; font-weight: bold; margin: 8px 0 4px 0;
+            text-align: left; padding-left: 6px; border-left: 4px solid #333;
+        }
+
+        .attendance-table {
+            width: 100%; border-collapse: collapse; font-size: 12px; color: #000;
+            table-layout: fixed; margin-bottom: 5px;
+        }
+        
+        .attendance-table th, .attendance-table td {
+            border: 1px solid #000; text-align: center; padding: 1px;
+            height: 34px; vertical-align: middle; overflow: hidden;
+        }
+
+        .attendance-table th {
+            background-color: #f0f0f0; font-weight: bold; height: 24px;
+            font-size: 11px; white-space: nowrap;
+        }
+
+        .col-name { width: 70px; background-color: #fff; font-size: 12px; }
+        .col-summary { width: 35px; font-size: 10px; line-height: 1.1; }
+        .weekend { background-color: #e5e7eb; }
+        .truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+        .footer-info {
+            margin-top: 8px; display: flex; justify-content: space-between; align-items: center;
+            font-size: 12px; color: #374151;
+        }
+        .legend {
+            border: 1px solid #ddd;
+            padding: 4px 10px;
+            border-radius: 4px;
+        }
+        .legend span { margin-right: 15px; font-weight: 500; }
+
+        /* --- 打印专用样式 --- */
+        @media print {
+            @page {
+                size: A4 landscape;
+                margin: 6mm;
+            }
+            body { background-color: white; padding: 0; margin: 0; }
+            .no-print { display: none !important; }
+            #sheet-container {
+                box-shadow: none; padding: 0; margin: 0; width: 100%; max-width: none;
+            }
+            .attendance-table th { background-color: #f0f0f0 !important; -webkit-print-color-adjust: exact; }
+            .weekend { background-color: #e5e7eb !important; -webkit-print-color-adjust: exact; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 控制面板 -->
+    <div class="control-panel no-print">
+        <h1 class="panel-title">
+            📊 规培医师考勤表生成器 (离线版)
+        </h1>
+        
+        <div class="form-grid">
+            <div class="form-group">
+                <label for="inputMonth">考勤月份</label>
+                <input type="month" id="inputMonth" class="input-field">
+            </div>
+
+            <div class="form-group">
+                <label for="inputDept">科室/基地名称</label>
+                <input type="text" id="inputDept" class="input-field" placeholder="例如：内科规培基地">
+            </div>
+
+            <div class="form-group" style="grid-column: 1 / -1;">
+                <label for="inputNames">
+                    规培医师姓名列表 <span>(姓名之间用空格隔开)</span>
+                </label>
+                <textarea id="inputNames" rows="2" class="input-field" placeholder="张三 李四 王五...">张三 李四 王五 赵六 钱七 孙八 周九 吴十 郑十一 王十二</textarea>
+            </div>
+        </div>
+
+        <div class="btn-group">
+            <button onclick="generateTable()" class="btn btn-primary">
+                生成/刷新表格
+            </button>
+            <button onclick="window.print()" class="btn btn-secondary">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 6 2 18 2 18 9"></polyline>
+                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+                    <rect x="6" y="14" width="12" height="8"></rect>
+                </svg>
+                打印 / 另存为PDF
+            </button>
+        </div>
+        <div class="tip">提示：此版本无需联网。打印时请选择“横向”布局。</div>
+    </div>
+
+    <!-- 考勤表显示区域 -->
+    <div id="sheet-container">
+        <div id="renderArea"></div>
+    </div>
+
+    <script>
+        // 初始化
+        document.addEventListener('DOMContentLoaded', () => {
+            const now = new Date();
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            document.getElementById('inputMonth').value = `${year}-${month}`;
+            generateTable();
+        });
+
+        function generateTable() {
+            const monthInput = document.getElementById('inputMonth').value;
+            const namesInput = document.getElementById('inputNames').value;
+            const deptInput = document.getElementById('inputDept').value;
+
+            if (!monthInput) {
+                alert('请选择月份');
+                return;
+            }
+
+            const [yearStr, monthStr] = monthInput.split('-');
+            const year = parseInt(yearStr);
+            const month = parseInt(monthStr);
+            
+            const daysInMonth = new Date(year, month, 0).getDate();
+            const names = namesInput.split(/\s+/).filter(name => name.trim() !== '');
+            const deptText = deptInput ? deptInput : '_______________';
+            
+            // 如果名字太少，填充空行
+            if (names.length === 0) {
+                for(let i=0; i<3; i++) names.push("");
+            }
+
+            const splitDay = 15;
+
+            // 工具函数
+            const getWeekDay = (d) => {
+                const dateObj = new Date(year, month - 1, d);
+                return ['日', '一', '二', '三', '四', '五', '六'][dateObj.getDay()];
+            };
+            const isWeekend = (d) => {
+                const day = new Date(year, month - 1, d).getDay();
+                return day === 0 || day === 6;
+            };
+
+            let html = '';
+
+            // 标题
+            html += `
+                <div class="header-area">
+                    <div class="main-title">规培医师月度考勤表</div>
+                    <div class="sub-info">
+                        <span>科室/基地：${deptText}</span>
+                        <span class="date-display">${year} 年 ${month} 月</span>
+                    </div>
+                </div>
+            `;
+
+            // --- 上半月表格 ---
+            html += `<div class="section-title">上半月 (1日 - ${splitDay}日)</div>`;
+            html += `<table class="attendance-table">`;
+            
+            // 表头
+            html += `<thead><tr><th rowspan="2" class="col-name">姓名</th>`;
+            for (let d = 1; d <= splitDay; d++) {
+                html += `<th class="${isWeekend(d) ? 'weekend' : ''}">${d}</th>`;
+            }
+            html += `</tr><tr>`;
+            for (let d = 1; d <= splitDay; d++) {
+                html += `<th class="${isWeekend(d) ? 'weekend' : ''}">${getWeekDay(d)}</th>`;
+            }
+            html += `</tr></thead>`;
+
+            // 内容
+            html += `<tbody>`;
+            names.forEach(name => {
+                html += `<tr><td class="truncate" style="font-weight:500;">${name}</td>`;
+                for (let d = 1; d <= splitDay; d++) {
+                    html += `<td class="${isWeekend(d) ? 'weekend' : ''}"></td>`;
+                }
+                html += `</tr>`;
+            });
+            html += `</tbody></table>`;
+
+            // --- 下半月表格 ---
+            html += `<div class="section-title">下半月 (${splitDay+1}日 - ${daysInMonth}日) & 汇总</div>`;
+            html += `<table class="attendance-table">`;
+            
+            // 表头
+            html += `<thead><tr><th rowspan="2" class="col-name">姓名</th>`;
+            for (let d = splitDay + 1; d <= daysInMonth; d++) {
+                html += `<th class="${isWeekend(d) ? 'weekend' : ''}">${d}</th>`;
+            }
+            
+            // 汇总列
+            html += `<th rowspan="2" class="col-summary">出勤<br>天数</th>`;
+            html += `<th rowspan="2" class="col-summary">迟到<br>次数</th>`;
+            html += `<th rowspan="2" class="col-summary">早退<br>次数</th>`;
+            html += `<th rowspan="2" class="col-summary">旷工<br>天数</th>`;
+            html += `</tr><tr>`;
+            
+            for (let d = splitDay + 1; d <= daysInMonth; d++) {
+                html += `<th class="${isWeekend(d) ? 'weekend' : ''}">${getWeekDay(d)}</th>`;
+            }
+            html += `</tr></thead>`;
+
+            // 内容
+            html += `<tbody>`;
+            names.forEach(name => {
+                html += `<tr><td class="truncate" style="font-weight:500;">${name}</td>`;
+                for (let d = splitDay + 1; d <= daysInMonth; d++) {
+                    html += `<td class="${isWeekend(d) ? 'weekend' : ''}"></td>`;
+                }
+                html += `<td></td><td></td><td></td><td></td></tr>`;
+            });
+            html += `</tbody></table>`;
+
+            // 底部
+            html += `
+                <div class="footer-info">
+                    <div class="legend">
+                        <strong>说明：</strong>
+                        <span>✔️ 正常签到</span>
+                        <span>△ 迟到</span>
+                        <span>○ 早退</span>
+                        <span>× 旷工</span>
+                    </div>
+                    <div style="display:flex; gap: 30px;">
+                        <span>科室主任：______________</span>
+                        <span>日期：______________</span>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById('renderArea').innerHTML = html;
+        }
+    </script>
+</body>
+</html>
